@@ -22,7 +22,7 @@ export default function CityAutocomplete({
   const [cities, setCities] = useState<City[]>([]);
   const [status, setStatus] = useState('');
   const [activeIndex, setActiveIndex] = useState(-1);
-  const sequence = useRef(0);
+  const cancelSearch = useRef<(() => void) | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const touchInteraction = useRef(false);
   const open = focused && cities.length > 0;
@@ -31,51 +31,77 @@ export default function CityAutocomplete({
   const showStatus = !city && !open && Boolean(statusMessage);
 
   useEffect(() => {
-    if (!focused || city || value.trim().length < 3) return;
+    const query = value.trim();
+    if (!focused || city || query.length < 3) return;
 
     const controller = new AbortController();
-    const current = ++sequence.current;
-    const timer = setTimeout(async () => {
-      if (controller.signal.aborted || current !== sequence.current) return;
+    const { signal } = controller;
+    let canRetry = false;
+    let retried = false;
+    const search = async () => {
+      if (signal.aborted) return;
       setStatus('Searching cities…');
+
+      let response: Response;
       try {
-        const response = await fetch(`/api/cities?text=${encodeURIComponent(value.trim())}`, {
-          signal: controller.signal,
+        response = await fetch('/api/cities?text=' + encodeURIComponent(query), {
+          signal,
           cache: 'no-store',
         });
-        const data = await response.json();
-        if (controller.signal.aborted || current !== sequence.current) return;
-        if (!response.ok) {
-          setCities([]);
-          setStatus(
-            typeof data.error === 'string' ? data.error : 'City search failed. Please try again.',
-          );
-          return;
-        }
-        if (!Array.isArray(data.cities)) throw new Error('City search failed. Please try again.');
-        setCities(data.cities);
-        setActiveIndex(-1);
-        setStatus(
-          data.cities.length
-            ? `${data.cities.length} cities found. Use arrow keys to choose.`
-            : 'No cities found. Try another name.',
-        );
       } catch {
-        if (controller.signal.aborted || current !== sequence.current) return;
+        if (signal.aborted) return;
+        canRetry = !retried;
         setCities([]);
-        setStatus('City search failed. Please try again.');
+        setStatus(
+          navigator.onLine === false
+            ? 'You seem to be offline. By Distance works offline.'
+            : "Couldn't connect. Check your internet connection and try again.",
+        );
+        return;
       }
-    }, 350);
 
-    return () => {
+      const data: unknown = await response.json().catch(() => null);
+      if (signal.aborted) return;
+      const body = data && typeof data === 'object' ? data : null;
+      if (!response.ok || !body || !('cities' in body) || !Array.isArray(body.cities)) {
+        setCities([]);
+        setStatus(
+          !response.ok && body && 'error' in body && typeof body.error === 'string'
+            ? body.error
+            : 'City search is unavailable. Try again later.',
+        );
+        return;
+      }
+
+      setCities(body.cities);
+      setActiveIndex(-1);
+      setStatus(
+        body.cities.length
+          ? body.cities.length + ' cities found. Use arrow keys to choose.'
+          : 'No cities found. Try another name.',
+      );
+    };
+
+    const retry = () => {
+      if (!canRetry || signal.aborted || document.activeElement !== inputRef.current) return;
+      canRetry = false;
+      retried = true;
+      void search();
+    };
+    const timer = setTimeout(() => void search(), 350);
+    const cancel = () => {
       clearTimeout(timer);
       controller.abort();
+      window.removeEventListener('online', retry);
+      if (cancelSearch.current === cancel) cancelSearch.current = null;
     };
+    cancelSearch.current = cancel;
+    window.addEventListener('online', retry);
+    return cancel;
   }, [value, city, focused]);
 
   function dismiss() {
-    // Invalidate immediately, including before React runs the effect cleanup.
-    sequence.current++;
+    cancelSearch.current?.();
     setCities([]);
     setActiveIndex(-1);
     setStatus('');

@@ -6,6 +6,9 @@ import FuelDetailsFields from './FuelDetailsFields';
 import CityAutocomplete from './CityAutocomplete';
 import type { City } from '@/types/city';
 
+const routeUnavailable = 'Route search is unavailable. Try again later.';
+const routeRequired = 'Find a route first.';
+
 export default function FuelForm() {
   const [mounted, setMounted] = useState(false);
   const [mode, setMode] = useState<'distance' | 'route'>('distance');
@@ -45,12 +48,16 @@ export default function FuelForm() {
     }
   };
 
-  const resetRoute = () => {
+  const cancelRouteSearch = () => {
     routeRequest.current?.abort();
     routeRequest.current = null;
+    setIsRouteLoading(false);
+  };
+
+  const resetRoute = () => {
+    cancelRouteSearch();
     setRouteDistance(null);
     setRouteError(null);
-    setIsRouteLoading(false);
     setResult(null);
     setError(null);
   };
@@ -58,18 +65,16 @@ export default function FuelForm() {
   const handleRouteSearch = async () => {
     blurActiveInput();
     if (routeRequest.current) return;
-    setRouteDistance(null);
     setRouteError(null);
-    setResult(null);
     setError(null);
 
     if (!fromCity || !toCity) {
-      setRouteError('Please choose both From and To cities from the suggestions.');
+      setRouteError('Choose both cities from the suggestions.');
       return;
     }
 
     if (fromCity.id === toCity.id) {
-      setRouteError('Please choose two different cities.');
+      setRouteError('Choose two different cities.');
       return;
     }
 
@@ -84,19 +89,41 @@ export default function FuelForm() {
       toLon: String(toCity.longitude),
     });
 
+    const isCurrent = () => !controller.signal.aborted && routeRequest.current === controller;
+
     try {
-      const response = await fetch(`/api/route-distance?${params}`, {
-        signal: controller.signal,
-        cache: 'no-store',
-      });
-      const data: unknown = await response.json();
-      if (controller.signal.aborted || routeRequest.current !== controller) return;
+      let response: Response;
+      try {
+        response = await fetch('/api/route-distance?' + params, {
+          signal: controller.signal,
+          cache: 'no-store',
+        });
+      } catch {
+        if (isCurrent()) {
+          const offline = navigator.onLine === false;
+          const offlineMessage = 'You seem to be offline.';
+          const connectionMessage = "Couldn't connect. Check your internet connection";
+          setRouteError(
+            routeDistance === null
+              ? offline
+                ? offlineMessage + ' By Distance works offline.'
+                : connectionMessage + ' or use By Distance.'
+              : offline
+                ? offlineMessage
+                : connectionMessage + '.',
+          );
+        }
+        return;
+      }
+
+      const data: unknown = await response.json().catch(() => null);
+      if (!isCurrent()) return;
 
       if (!response.ok) {
         setRouteError(
           data && typeof data === 'object' && 'error' in data && typeof data.error === 'string'
             ? data.error
-            : 'Route search failed. Please try again.',
+            : routeUnavailable,
         );
         return;
       }
@@ -107,17 +134,14 @@ export default function FuelForm() {
         !('distanceKm' in data) ||
         typeof data.distanceKm !== 'number' ||
         !Number.isFinite(data.distanceKm) ||
-        data.distanceKm < 0
+        data.distanceKm <= 0
       ) {
-        setRouteError('Route search returned an invalid distance. Please try again.');
+        setRouteError(routeUnavailable);
         return;
       }
 
+      if (data.distanceKm !== routeDistance) setResult(null);
       setRouteDistance(data.distanceKm);
-    } catch {
-      if (!controller.signal.aborted && routeRequest.current === controller) {
-        setRouteError('Route search failed. Check your connection and try again.');
-      }
     } finally {
       if (routeRequest.current === controller) {
         routeRequest.current = null;
@@ -130,8 +154,8 @@ export default function FuelForm() {
     e.preventDefault();
     blurActiveInput();
 
-    if (mode === 'route' && (routeDistance === null || isRouteLoading)) {
-      setError('Find a route before estimating fuel cost.');
+    if (mode === 'route' && routeDistance === null) {
+      setError(routeRequired);
       setResult(null);
       return;
     }
@@ -223,7 +247,11 @@ export default function FuelForm() {
       <div className="mb-5 flex rounded-lg bg-slate-100 p-1">
         <button
           type="button"
-          onClick={() => setMode('distance')}
+          onClick={() => {
+            cancelRouteSearch();
+            setRouteError(null);
+            setMode('distance');
+          }}
           aria-pressed={mode === 'distance'}
           className={`flex-1 cursor-pointer rounded-md px-3 py-2 text-sm font-medium transition-colors ${
             mode === 'distance'
@@ -309,7 +337,11 @@ export default function FuelForm() {
 
           {routeError && (
             <p role="alert" className="text-center text-sm text-red-600">
-              {routeError}
+              {routeDistance === null
+                ? routeError
+                : routeError === routeUnavailable
+                  ? 'Unable to update route. You can still use the previous distance.'
+                  : routeError + ' You can still use the previous distance.'}
             </p>
           )}
 
@@ -333,7 +365,7 @@ export default function FuelForm() {
             <button
               type="submit"
               aria-label="Estimate fuel cost"
-              disabled={routeDistance === null || isRouteLoading}
+              disabled={routeDistance === null}
               className="w-full cursor-pointer rounded-lg bg-indigo-500 py-2 font-semibold text-white transition-transform duration-200 enabled:hover:scale-[1.01] enabled:hover:bg-indigo-600 enabled:active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
             >
               Estimate Cost
@@ -349,10 +381,8 @@ export default function FuelForm() {
             )}
           </div>
 
-          {routeDistance === null && !isRouteLoading && (
-            <p className="text-center text-sm text-slate-600">
-              Find a route before estimating fuel cost.
-            </p>
+          {routeDistance === null && !isRouteLoading && !routeError && error !== routeRequired && (
+            <p className="text-center text-sm text-slate-600">{routeRequired}</p>
           )}
 
           {calculationFeedback}

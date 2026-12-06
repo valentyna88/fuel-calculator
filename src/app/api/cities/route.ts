@@ -13,7 +13,7 @@ export async function GET(request: NextRequest) {
 
   const apiKey = process.env.GEOAPIFY_API_KEY?.trim();
   if (!apiKey) {
-    return respond({ error: 'City search is not configured yet. Please try again later.' }, 503);
+    return respond({ error: 'City search is unavailable. Try again later.' }, 503);
   }
 
   const url = new URL('https://api.geoapify.com/v1/geocode/autocomplete');
@@ -36,8 +36,8 @@ export async function GET(request: NextRequest) {
         {
           error:
             response.status === 429
-              ? 'Too many searches. Please try again shortly.'
-              : 'City search is temporarily unavailable. Please try again.',
+              ? 'Too many searches. Try again later.'
+              : 'City search is unavailable. Try again later.',
         },
         response.status === 429 ? 429 : 502,
       );
@@ -45,7 +45,7 @@ export async function GET(request: NextRequest) {
 
     const data: unknown = await response.json();
     if (!data || typeof data !== 'object' || !('results' in data) || !Array.isArray(data.results)) {
-      return respond({ error: 'City search returned an invalid response. Please try again.' }, 502);
+      return respond({ error: 'City search is unavailable. Try again later.' }, 502);
     }
 
     const cities: City[] = [];
@@ -83,6 +83,6 @@ export async function GET(request: NextRequest) {
     return respond({ cities });
   } catch {
     // Never expose provider responses or URLs containing the server API key.
-    return respond({ error: 'City search is temporarily unavailable. Please try again.' }, 502);
+    return respond({ error: 'City search is unavailable. Try again later.' }, 502);
   }
 }

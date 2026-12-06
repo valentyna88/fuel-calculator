@@ -25,12 +25,12 @@ export async function GET(request: NextRequest) {
   const toLon = readCoordinate(params, 'toLon', 180);
 
   if (fromLat === null || fromLon === null || toLat === null || toLon === null) {
-    return respond({ error: 'Provide valid fromLat, fromLon, toLat and toLon coordinates.' }, 400);
+    return respond({ error: 'Choose both cities from the suggestions.' }, 400);
   }
 
   const apiKey = process.env.GEOAPIFY_API_KEY?.trim();
   if (!apiKey) {
-    return respond({ error: 'Route search is not configured yet. Please try again later.' }, 503);
+    return respond({ error: 'Route search is unavailable. Try again later.' }, 503);
   }
 
   const url = new URL('https://api.geoapify.com/v1/routing');
@@ -48,7 +48,7 @@ export async function GET(request: NextRequest) {
     const response = await fetch(url, { cache: 'no-store', signal });
 
     if (response.status === 429) {
-      return respond({ error: 'Too many route requests. Please try again shortly.' }, 429);
+      return respond({ error: 'Too many searches. Try again later.' }, 429);
     }
 
     if (!response.ok) {
@@ -58,27 +58,24 @@ export async function GET(request: NextRequest) {
         const message =
           isRecord(failure) && typeof failure.message === 'string' ? failure.message : '';
         if (/no path could be found|no suitable edges near location/i.test(message)) {
-          return respond({ error: 'No driving route was found between these locations.' }, 422);
+          return respond({ error: 'No driving route found. Try different cities.' }, 422);
         }
         if (/too long distance between locations/i.test(message)) {
           return respond(
-            { error: 'These locations are too far apart for this routing service.' },
+            { error: 'These cities are too far apart. Try closer cities or use By Distance.' },
             422,
           );
         }
       }
-      return respond({ error: 'Route search is temporarily unavailable. Please try again.' }, 502);
+      return respond({ error: 'Route search is unavailable. Try again later.' }, 502);
     }
 
     const data: unknown = await response.json();
     if (!isRecord(data) || !Array.isArray(data.results)) {
-      return respond(
-        { error: 'Route search returned an invalid response. Please try again.' },
-        502,
-      );
+      return respond({ error: 'Route search is unavailable. Try again later.' }, 502);
     }
     if (data.results.length === 0) {
-      return respond({ error: 'No driving route was found between these locations.' }, 422);
+      return respond({ error: 'No driving route found. Try different cities.' }, 422);
     }
 
     const route: unknown = data.results[0];
@@ -90,18 +87,15 @@ export async function GET(request: NextRequest) {
       typeof route.distance_units !== 'string' ||
       route.distance_units.toLowerCase() !== 'meters'
     ) {
-      return respond(
-        { error: 'Route search returned an invalid response. Please try again.' },
-        502,
-      );
+      return respond({ error: 'Route search is unavailable. Try again later.' }, 502);
     }
 
     return respond({ distanceKm: route.distance / 1000 });
   } catch {
     // Provider URLs, error details and the API key must never reach the client.
     if (signal.aborted) {
-      return respond({ error: 'Route search timed out. Please try again.' }, 504);
+      return respond({ error: 'Route search took too long. Try again.' }, 504);
     }
-    return respond({ error: 'Route search is temporarily unavailable. Please try again.' }, 502);
+    return respond({ error: 'Route search is unavailable. Try again later.' }, 502);
   }
 }
